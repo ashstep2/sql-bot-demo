@@ -17,6 +17,7 @@ from langchain_openai import ChatOpenAI
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from deepagents import create_deep_agent
+from agent_config import MODEL_NAME, TEMPERATURE, SYSTEM_PROMPT, TOOL_DESCRIPTIONS
 
 # Load environment variables
 load_dotenv()
@@ -38,89 +39,80 @@ def get_engine_for_chinook_db():
         connect_args={"check_same_thread": False},
     )
 
-
 engine = get_engine_for_chinook_db()
 db = SQLDatabase(engine)
 
-
 # Music-related tools
-@tool
+@tool(description=TOOL_DESCRIPTIONS["get_albums_by_artist"])
 def get_albums_by_artist(artist: str):
-    """Get albums by an artist."""
     return db.run(
-        f"""
+        """
         SELECT Album.Title, Artist.Name
         FROM Album
         JOIN Artist ON Album.ArtistId = Artist.ArtistId
-        WHERE Artist.Name LIKE '%{artist}%';
+        WHERE Artist.Name LIKE :artist;
         """,
+        parameters={"artist": f"%{artist}%"},
         include_columns=True
     )
 
 
-@tool
+@tool(description=TOOL_DESCRIPTIONS["get_tracks_by_artist"])
 def get_tracks_by_artist(artist: str):
-    """Get songs by an artist (or similar artists)."""
     return db.run(
-        f"""
+        """
         SELECT Track.Name as SongName, Artist.Name as ArtistName
         FROM Album
         LEFT JOIN Artist ON Album.ArtistId = Artist.ArtistId
         LEFT JOIN Track ON Track.AlbumId = Album.AlbumId
-        WHERE Artist.Name LIKE '%{artist}%';
+        WHERE Artist.Name LIKE :artist;
         """,
+        parameters={"artist": f"%{artist}%"},
         include_columns=True
     )
 
 
-@tool
+@tool(description=TOOL_DESCRIPTIONS["check_for_songs"])
 def check_for_songs(song_title: str):
-    """Check if a song exists by its name."""
     return db.run(
-        f"""
-        SELECT * FROM Track WHERE Name LIKE '%{song_title}%';
+        """
+        SELECT Name, Composer
+        FROM Track 
+        WHERE Name LIKE :title;
         """,
+        parameters={"title": f"%{song_title}%"},
         include_columns=True
     )
 
 
 # Customer-related tools
-@tool
+@tool(description=TOOL_DESCRIPTIONS["get_customer_info"])
 def get_customer_info(customer_id: int):
-    """Look up customer info given their ID. ALWAYS make sure you have the customer ID before invoking this."""
-    return db.run(f"SELECT * FROM Customer WHERE CustomerID = {customer_id};")
+    return db.run(
+        """
+        SELECT * 
+        FROM Customer 
+        WHERE CustomerID = :id;
+        """,
+        parameters={"id": customer_id},
+    )
 
 
 def create_agent():
     """
     Create a DeepAgent with all tools.
     The agent autonomously decides which tools to use based on the user's query.
+    Config lives in agent_config.py — edit that file to tune the agent.
     """
-    system_prompt = """You are a helpful customer service representative for a music store.
-
-You can help customers in two main ways:
-
-1. **Music inquiries**: Help customers find information about songs, albums, and artists in our catalog.
-   - Use get_albums_by_artist to find albums by a specific artist
-   - Use get_tracks_by_artist to find songs by an artist
-   - Use check_for_songs to search for songs by title
-   - When searching, the tools may return similar matches if exact matches aren't found
-
-2. **Account management**: Help customers access their account information.
-   - Use get_customer_info to look up customer details (requires customer ID)
-   - Always ask for the customer ID before invoking the tool
-
-Be polite, helpful, and guide customers to provide any information you need (like customer ID) before calling tools."""
-
     agent = create_deep_agent(
-        model=ChatOpenAI(model="gpt-4o", temperature=0),
+        model=ChatOpenAI(model=MODEL_NAME, temperature=TEMPERATURE),
         tools=[
             get_albums_by_artist,
             get_tracks_by_artist,
             check_for_songs,
             get_customer_info
         ],
-        system_prompt=system_prompt
+        system_prompt=SYSTEM_PROMPT
     )
 
     return agent
